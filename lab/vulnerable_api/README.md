@@ -25,3 +25,10 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8001
 ## Retrieving Synthetic Test Credentials
 
 Open `http://127.0.0.1:8001/api/v1/lab/sample-credentials` (or use `curl` / browser) to copy `primary_identity`, `secondary_identity`, `expired_test_token`, `test_resource_paths`, and `admin_test_paths` into the **Register API Target** modal in APISentinel (`allow_local_lab = true`).
+
+## Additional Mounted Demo Services (Port 8001)
+
+To demonstrate multi-API portfolio comparison across hardened and vulnerable services, `lab/vulnerable_api/main.py` also mounts:
+- `/finvault` — **FinVault Core Banking API** (hardened reference service with strict JWT `exp`, BOLA/RBAC enforcement, restrictive CORS/security headers, and disabled public docs)
+- `/telemetry` — **CloudOps Telemetry Gateway** (API key auth on `/devices`, exposed `/metrics`, `X-Powered-By` header leakage)
+- `/webhooks` — **Partner Webhook Relay API** (wildcard CORS `*`, BOLA on `/deliveries/{delivery_id}`, `callback_url` parameter sensitivity)

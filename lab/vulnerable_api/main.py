@@ -99,8 +99,9 @@ app.add_middleware(
 @app.middleware("http")
 async def intentional_leaky_header_middleware(request, call_next):
     response = await call_next(request)
-    # Intentional leakage header (missing X-Content-Type-Options & Cache-Control)
-    response.headers["Server"] = "ShopDemoLab/1.0-debug"
+    # Apply intentional leaky debug header on ShopDemo root routes only
+    if request.url.path.startswith("/api/") or request.url.path in {"/docs", "/openapi.json"}:
+        response.headers["Server"] = "ShopDemoLab/1.0-debug"
     return response
 
 
@@ -195,3 +196,144 @@ def simulated_stack_trace_leak():
         status_code=500,
         media_type="text/plain",
     )
+
+
+
+# ---------------------------------------------------------------------------
+# Additional Multi-API Demo Services Mounted for Portfolio Assessment
+# ---------------------------------------------------------------------------
+
+def _strict_decode_jwt(creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)) -> dict:
+    if creds is None:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    try:
+        return jwt.decode(
+            creds.credentials,
+            LAB_SECRET,
+            algorithms=["HS256"],
+            options={"require_exp": True, "require_sub": True},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Invalid or expired token") from exc
+
+
+# 1. FinVault Core Banking API (Hardened Reference Service -> High Security Score)
+finvault_app = FastAPI(
+    title="FinVault Core Banking API",
+    version="2.4.0",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
+
+
+@finvault_app.middleware("http")
+async def finvault_hardened_headers(request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Content-Security-Policy"] = "default-src 'none'"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-RateLimit-Limit"] = "120"
+    return response
+
+
+FINVAULT_ACCOUNTS = {
+    "acc-101": {"account_id": "acc-101", "owner": "alice_demo", "tier": "checking", "balance_usd": 4250.00},
+    "acc-102": {"account_id": "acc-102", "owner": "bob_demo", "tier": "savings", "balance_usd": 8190.50},
+}
+
+
+@finvault_app.get("/health", tags=["Health"])
+def finvault_health():
+    return {"status": "ok", "service": "finvault-core"}
+
+
+@finvault_app.get("/accounts/{account_id}", tags=["Accounts"])
+def finvault_get_account(account_id: str, claims: dict = Depends(_strict_decode_jwt)):
+    acc = FINVAULT_ACCOUNTS.get(account_id)
+    if not acc:
+        raise HTTPException(status_code=404, detail="Account not found")
+    if acc["owner"] != claims.get("sub"):
+        raise HTTPException(status_code=403, detail="Object ownership verification failed")
+    return acc
+
+
+@finvault_app.get("/admin/ledger-summary", tags=["Admin"])
+def finvault_admin_summary(claims: dict = Depends(_strict_decode_jwt)):
+    if claims.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Administrator role required")
+    return {"total_accounts": len(FINVAULT_ACCOUNTS)}
+
+
+# 2. CloudOps Telemetry Gateway (Development Service with Moderate Misconfigs)
+telemetry_app = FastAPI(
+    title="CloudOps Telemetry Gateway",
+    version="1.2.0",
+)
+
+
+@telemetry_app.middleware("http")
+async def telemetry_headers(request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-RateLimit-Limit"] = "60"
+    response.headers["X-Powered-By"] = "TelemetryGateway/1.2"
+    return response
+
+
+@telemetry_app.get("/status", tags=["Operations"])
+def telemetry_status():
+    return {"gateway": "online", "region": "local-dev"}
+
+
+@telemetry_app.get("/metrics", tags=["Operations"])
+def telemetry_metrics_unauth():
+    return {"active_nodes": 12, "cpu_avg_pct": 24.5, "internal_id": "node-cluster-04"}
+
+
+@telemetry_app.get("/devices", tags=["Inventory"])
+def telemetry_devices(x_api_key: str | None = Header(default=None)):
+    if x_api_key != "telemetry-demo-key-2026":
+        raise HTTPException(status_code=401, detail="Valid X-API-Key required")
+    return {"devices": [{"id": "gw-01", "status": "healthy"}, {"id": "gw-02", "status": "healthy"}]}
+
+
+# 3. Partner Webhook Relay API (Staging Service with CORS, BOLA & SSRF Parameter Indicators)
+webhooks_app = FastAPI(
+    title="Partner Webhook Relay API",
+    version="1.0.0",
+)
+
+webhooks_app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
+)
+
+
+@webhooks_app.get("/health", tags=["Health"])
+def webhooks_health():
+    return {"status": "relay_ready"}
+
+
+@webhooks_app.get("/deliveries/{delivery_id}", tags=["Deliveries"])
+def get_webhook_delivery(delivery_id: str, _claims: dict = Depends(_strict_decode_jwt)):
+    # Intentional BOLA for demo assessment
+    return {
+        "delivery_id": delivery_id,
+        "owner": "alice_demo",
+        "callback_url": "https://partner.example.com/hook",
+        "status": "delivered",
+    }
+
+
+@webhooks_app.post("/subscriptions", tags=["Subscriptions"])
+def create_webhook_subscription(callback_url: str, _claims: dict = Depends(_strict_decode_jwt)):
+    return {"subscribed": True, "callback_url": callback_url}
+
+
+app.mount("/finvault", finvault_app)
+app.mount("/telemetry", telemetry_app)
+app.mount("/webhooks", webhooks_app)
