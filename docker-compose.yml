@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: apisentinel
+      POSTGRES_USER: apisentinel
+      POSTGRES_PASSWORD: apisentinel_dev_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U apisentinel"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg2://apisentinel:apisentinel_dev_password@postgres:5432/apisentinel
+      SECRET_KEY: change-me-in-production-use-long-random-secret-key
+      CORS_ORIGINS: http://localhost:5173,http://localhost:80,http://localhost
+      LOCAL_LAB_ALLOWED_HOSTS: 127.0.0.1:8001,localhost:8001,lab:8001
+      REPORTS_DIR: /app/reports
+      ZAP_ENABLED: "false"
+      ZAP_API_URL: http://zap:8080
+    volumes:
+      - ./reports:/app/reports
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+  lab:
+    build:
+      context: .
+      dockerfile: docker/lab.Dockerfile
+    ports:
+      - "8001:8001"
+
+  zap:
+    image: ghcr.io/zaproxy/zaproxy:stable
+    profiles: ["zap"]
+    command: zap.sh -daemon -host 0.0.0.0 -port 8080 -config api.addrs.addr.name=.* -config api.addrs.addr.regex=true -config api.disablekey=true
+    ports:
+      - "8080:8080"
+
+volumes:
+  pgdata:
